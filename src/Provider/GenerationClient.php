@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chudo\AiCore\Provider;
 
 use Chudo\AiCore\Catalog\Catalog;
+use Chudo\AiCore\Exception\ContentBlockedException;
 use Chudo\AiCore\Model\GeneratedImage;
 use Chudo\AiCore\Model\GenerationRequest;
 use Chudo\AiCore\Model\GenerationResult;
@@ -58,12 +59,19 @@ final readonly class GenerationClient
         return new GenerationResult($images);
     }
 
+    public function parseGeminiResponse(array $data): GenerationResult
+    {
+        return new GenerationResult($this->imagesFromResponse($data), $data);
+    }
+
     public function generate(GenerationRequest $request): GenerationResult
     {
         $network = $this->catalog->network($request->network);
         if ($network->mode !== 'sync') throw new \InvalidArgumentException('Use the batch client for asynchronous integrations.');
         $model = $network->model($request->model);
-        $options = $model->validate($request->options);
+        $options = $request->options;
+        unset($options['model']);
+        $options = $model->validate($options);
         $options['model'] = $request->model;
         $data = match ($network->id) {
             'google.gemini' => $this->gemini($request, false, $options),
@@ -75,13 +83,16 @@ final readonly class GenerationClient
             'apiyi.seedream' => $this->seedream($request, true, $options),
             default => throw new \InvalidArgumentException("Unsupported synchronous integration '{$network->id}'."),
         };
-        return new GenerationResult($this->imagesFromResponse($data));
+        return new GenerationResult($this->imagesFromResponse($data), $data);
     }
 
     private function gemini(GenerationRequest $r, bool $apiyi, array $o): array
     {
         $base = $r->endpoint ?? ($apiyi ? 'https://api.apiyi.com/v1beta' : self::GOOGLE);
-        $url = rtrim($base, '/').'/models/'.rawurlencode($r->model).':generateContent';
+        $url = rtrim($base, '/');
+        if (!str_ends_with($url, ':generateContent')) {
+            $url .= '/models/'.rawurlencode($r->model).':generateContent';
+        }
         $parts = [['text' => $r->prompt]];
         foreach ($r->images as $image) $parts[] = ['inline_data' => ['mime_type' => $image->mimeType, 'data' => base64_encode($image->binary)]];
         $config = ['responseModalities' => ['TEXT', 'IMAGE']];
@@ -101,7 +112,7 @@ final readonly class GenerationClient
     private function gptImage(GenerationRequest $r, string $defaultBase, array $o, bool $apiyi): array
     {
         $fields = ['model' => $r->model, 'prompt' => $r->prompt, 'size' => $o['resolution'] ?? '1024x1024'];
-        if ($apiyi) $fields += ['quality' => $o['quality'] ?? 'standard', 'style' => $o['style'] ?? 'vivid', 'response_format' => $o['response_format'] ?? 'url', 'n' => 1];
+        if ($apiyi) $fields += ['quality' => $o['quality'] ?? 'auto', 'style' => $o['style'] ?? 'vivid', 'response_format' => $o['response_format'] ?? 'url', 'n' => 1];
         else {
             if (isset($o['quality'])) $fields['quality'] = $o['quality'];
             if (isset($o['format'])) $fields['output_format'] = $o['format'] === 'jpg' ? 'jpeg' : $o['format'];
@@ -155,7 +166,18 @@ final readonly class GenerationClient
             $binary = base64_decode($value, true);
             if ($binary !== false && $binary !== '') $result[] = new GeneratedImage($binary);
         }
-        if ($result === []) throw new \RuntimeException('Provider response did not contain an image.');
+        if ($result === []) {
+            foreach ($data['candidates'] ?? [] as $candidate) {
+                $reason = strtoupper((string) ($candidate['finishReason'] ?? $candidate['finish_reason'] ?? ''));
+                if (in_array($reason, ['IMAGE_SAFETY', 'SAFETY'], true)) {
+                    $message = trim((string) ($candidate['finishMessage'] ?? $candidate['finish_message'] ?? ''));
+                    throw new ContentBlockedException($message !== '' ? $message : 'The provider blocked this image request.');
+                }
+            }
+            $blockReason = $data['promptFeedback']['blockReason'] ?? $data['prompt_feedback']['block_reason'] ?? null;
+            if (is_string($blockReason) && $blockReason !== '') throw new ContentBlockedException('The provider blocked this image request: '.$blockReason);
+            throw new \RuntimeException('Provider response did not contain an image.');
+        }
         return $result;
     }
 

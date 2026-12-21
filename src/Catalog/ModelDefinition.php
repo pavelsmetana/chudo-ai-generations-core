@@ -44,8 +44,15 @@ final readonly class ModelDefinition
                 if (!in_array($value, $allowed, true)) {
                     throw new \InvalidArgumentException("Invalid value for '{$key}' on model '{$this->id}'.");
                 }
-            } elseif ($parameter->type === 'integer' && (!is_int($value) || $value < $parameter->minimum || $value > $parameter->maximum)) {
-                throw new \InvalidArgumentException("Invalid value for '{$key}' on model '{$this->id}'.");
+            } elseif ($parameter->type === 'integer') {
+                if (!is_int($value) && !(is_string($value) && preg_match('/^-?\d+$/', $value) === 1)) {
+                    throw new \InvalidArgumentException("Invalid value for '{$key}' on model '{$this->id}'.");
+                }
+                $integer = (int) $value;
+                if ($integer < $parameter->minimum || $integer > $parameter->maximum) {
+                    throw new \InvalidArgumentException("Invalid value for '{$key}' on model '{$this->id}'.");
+                }
+                $options[$key] = $integer;
             }
         }
 

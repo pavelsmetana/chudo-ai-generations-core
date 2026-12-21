@@ -8,7 +8,7 @@ final readonly class GenerationRequest
 {
     /** @param list<InputImage> $images @param array<string, mixed> $options */
     public function __construct(
-        public string $network,
+        public string|int $network,
         public string $model,
         public string $prompt,
         public string $apiKey,

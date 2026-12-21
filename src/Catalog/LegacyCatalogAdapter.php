@@ -15,7 +15,11 @@ final readonly class LegacyCatalogAdapter
         foreach ($this->catalog->network($legacyId)->models as $model) {
             $result[$model->id] = [];
             foreach ($model->parameters as $parameter) {
-                if ($parameter->type === 'select') $result[$model->id][$parameter->key] = array_map('strval', array_column($parameter->options, 'value'));
+                if ($parameter->type === 'select') {
+                    $result[$model->id][$parameter->key] = array_map('strval', array_column($parameter->options, 'value'));
+                } elseif ($parameter->type === 'integer' && $parameter->minimum !== null && $parameter->maximum !== null) {
+                    $result[$model->id][$parameter->key] = array_map('strval', range($parameter->minimum, $parameter->maximum));
+                }
             }
         }
         return $result;
@@ -28,13 +32,21 @@ final readonly class LegacyCatalogAdapter
         foreach ($this->catalog->network($legacyId)->models as $model) {
             $parameters = [];
             foreach ($model->parameters as $parameter) {
-                if ($parameter->type !== 'select') continue;
+                if ($parameter->type === 'select') {
+                    $options = $parameter->options;
+                } elseif ($parameter->type === 'integer' && $parameter->minimum !== null && $parameter->maximum !== null) {
+                    $options = array_map(static fn (int $value): array => ['value' => $value, 'label' => (string) $value], range($parameter->minimum, $parameter->maximum));
+                } else {
+                    continue;
+                }
                 $key = match ($parameter->key) {
-                    'resolution', 'image_size' => 'sizes',
+                    'resolution' => 'resolutions',
+                    'image_size' => 'sizes',
                     'aspect_ratio' => 'aspect_ratios',
+                    'format' => 'formats',
                     default => $parameter->key,
                 };
-                $parameters[$key] = array_map(static fn (array $option): array => ['label' => $option['label'], 'value' => (string) $option['value']], $parameter->options);
+                $parameters[$key] = array_map(static fn (array $option): array => ['label' => $option['label'], 'value' => (string) $option['value']], $options);
             }
             $models[] = ['name' => $model->id, 'parameters' => $parameters];
         }
