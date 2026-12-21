@@ -1,0 +1,20 @@
+{
+  "name": "chudo/ai-generations-core",
+  "description": "Shared image generation integrations and model catalog for Chudo applications",
+  "type": "library",
+  "license": "proprietary",
+  "require": {
+    "php": ">=8.2",
+    "symfony/http-client": "^7.4"
+  },
+  "autoload": {
+    "psr-4": {
+      "Chudo\\AiCore\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Chudo\\AiCore\\Tests\\": "tests/"
+    }
+  }
+}
